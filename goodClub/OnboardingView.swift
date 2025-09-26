@@ -50,9 +50,10 @@ struct OnboardingCategorySelection: Identifiable {
 
 struct OnboardingTaskSelection: Identifiable {
     let id = UUID()
-    let name: String
-    let description: String
+    var name: String
+    var description: String
     var isSelected: Bool
+    var isCustom: Bool = false
 }
 
 struct OnboardingView: View {
@@ -65,8 +66,7 @@ struct OnboardingView: View {
     @State private var logoWobble: Angle = .zero
     @State private var showingCustomCategoryCreation = false
     @State private var categoryToEdit: HabitCategory?
-    @State private var showingTaskManagement = false
-    @State private var categoryForTaskManagement: HabitCategory?
+    @State private var categoryForTaskCreation: HabitCategory?
     @Environment(\.presentationMode) var presentationMode
 
     let isSettingsMode: Bool
@@ -103,6 +103,9 @@ struct OnboardingView: View {
         .sheet(isPresented: $showingCustomCategoryCreation, onDismiss: {
             if isSettingsMode {
                 loadCurrentCategoriesForSettings()
+            } else {
+                // During onboarding, reload categories to include any new custom categories
+                setupCategories()
             }
         }) {
             CustomCategoryCreationView()
@@ -110,25 +113,25 @@ struct OnboardingView: View {
         .sheet(item: $categoryToEdit, onDismiss: {
             if isSettingsMode {
                 loadCurrentCategoriesForSettings()
+            } else {
+                // During onboarding, reload categories to include any edited custom categories
+                setupCategories()
             }
         }) { category in
             CustomCategoryCreationView(existingCategory: category)
         }
-        .sheet(item: $categoryForTaskManagement, onDismiss: {
-            if isSettingsMode {
-                loadCurrentCategoriesForSettings()
-            }
-        }) { category in
-            TaskManagementView(category: category)
+        .sheet(item: $categoryForTaskCreation) { habitCategory in
+            CustomTaskCreationView(category: habitCategory)
+                .environmentObject(habitManager)
         }
         .onReceive(NotificationCenter.default.publisher(for: .editCustomCategory)) { notification in
             if let category = notification.object as? HabitCategory {
                 categoryToEdit = category
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .manageTasksForCategory)) { notification in
-            if let category = notification.object as? HabitCategory {
-                categoryForTaskManagement = category
+        .onReceive(NotificationCenter.default.publisher(for: .categoriesUpdated)) { _ in
+            if isSettingsMode {
+                syncNewTasksFromHabitManager()
             }
         }
     }
@@ -227,11 +230,12 @@ struct OnboardingView: View {
 
     private var habitsTab: some View {
         ScrollView(.vertical, showsIndicators: true) {
-            LazyVStack(spacing: 20) {
+            LazyVStack(spacing: 10) {
                 habitsHeaderView
-                customCategoryButton
                 categoriesListView
+                customCategoryButton
             }
+            .padding(.bottom, 100)
         }
         .background(DynamicBackgroundView())
     }
@@ -249,24 +253,14 @@ struct OnboardingView: View {
     
     @ViewBuilder
     private var customCategoryButton: some View {
-        if isSettingsMode {
-            Button(action: { showingCustomCategoryCreation = true }) {
-                HStack {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.system(size: 20, weight: .medium))
-                    
-                    Text("Create Custom Category")
-                        .font(.headline)
-                        .fontWeight(.medium)
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding()
-                .background(Color.accentColor)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+        Text("I want to add my own category")
+            .font(.body)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .onTapGesture {
+                showingCustomCategoryCreation = true
             }
             .padding(.horizontal)
-        }
     }
     
     private var categoriesListView: some View {
@@ -276,7 +270,7 @@ struct OnboardingView: View {
             }
         }
         .padding(.horizontal)
-        .padding(.bottom, 40)
+        .padding(.bottom, 10)
     }
     
     private func categoryCardView(for category: Binding<OnboardingCategorySelection>) -> some View {
@@ -284,12 +278,110 @@ struct OnboardingView: View {
         return CategoryCard(
             category: category,
             onCategoryChanged: changeHandler,
+            onAddCustomTask: addCustomTask,
+            onDeleteTask: deleteTask,
             isSettingsMode: isSettingsMode
         )
     }
+
+    private func addCustomTask(to category: Binding<OnboardingCategorySelection>) {
+        let categoryName = category.wrappedValue.name
+        print("DEBUG: Looking for category named: '\(categoryName)'")
+        print("DEBUG: Available categories: \(habitManager.categories.map { $0.name })")
+        
+        // Find the corresponding HabitCategory by name and trigger sheet
+        if let habitCategory = habitManager.categories.first(where: { $0.name == categoryName }) {
+            print("DEBUG: Found category with ID: \(habitCategory.id)")
+            print("DEBUG: Setting categoryForTaskCreation to: \(habitCategory.name)")
+            categoryForTaskCreation = habitCategory
+        } else {
+            print("DEBUG: Could not find category named: '\(categoryName)'")
+        }
+    }
+
+    private func deleteTask(_ task: OnboardingTaskSelection) {
+        print("🗑️ DEBUG: Attempting to delete task: '\(task.name)'")
+        
+        // Find which category this task belongs to and delete it from HabitManager directly
+        for category in categories {
+            if category.tasks.contains(where: { $0.id == task.id }) {
+                if let habitCategory = habitManager.categories.first(where: { $0.name == category.name }),
+                   let habitToDelete = habitCategory.habits.first(where: { $0.name == task.name && $0.isCustom }) {
+                    // Delete directly from HabitManager
+                    habitManager.deleteCustomTask(habitCategory.id, taskId: habitToDelete.id)
+                    print("🗑️ DEBUG: Deleted task from HabitManager")
+                }
+                break
+            }
+        }
+        
+        // Also remove from local array for immediate UI update
+        var newCategories: [OnboardingCategorySelection] = []
+        
+        for category in categories {
+            // Filter out the task to delete from this category
+            let filteredTasks = category.tasks.filter { $0.id != task.id }
+            
+            // Create a new category with the filtered tasks
+            let newCategory = OnboardingCategorySelection(
+                name: category.name,
+                color: category.color,
+                icon: category.icon,
+                isSelected: category.isSelected,
+                tasks: filteredTasks,
+                targetCount: category.targetCount
+            )
+            newCategories.append(newCategory)
+        }
+        
+        // Replace the entire categories array atomically
+        categories = newCategories
+        
+        print("✅ DEBUG: Task deletion completed and saved")
+    }
     
     private func saveChanges() {
-        // Save changes logic here
+        // Save current category state back to habit manager
+        var updatedCategories: [HabitCategory] = []
+
+        for category in categories {
+            if category.isSelected {
+                // Include all tasks (both selected and unselected) to preserve custom tasks
+                let allHabits = category.tasks.compactMap { task -> Habit? in
+                    guard !task.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                    return Habit(name: task.name, description: task.description, isCustom: task.isCustom, isEnabled: task.isSelected)
+                }
+
+                // Find existing category to preserve its custom status
+                if let existingCategory = habitManager.categories.first(where: { $0.name == category.name }) {
+                    let updatedCategory = HabitCategory(
+                        name: category.name,
+                        color: category.color,
+                        icon: category.icon,
+                        targetCount: max(1, min(category.targetCount, allHabits.count)),
+                        habits: allHabits,
+                        isCustom: existingCategory.isCustom
+                    )
+                    updatedCategories.append(updatedCategory)
+                } else {
+                    // Create new category (shouldn't happen in settings mode, but just in case)
+                    let newCategory = HabitCategory(
+                        name: category.name,
+                        color: category.color,
+                        icon: category.icon,
+                        targetCount: max(1, min(category.targetCount, allHabits.count)),
+                        habits: allHabits,
+                        isCustom: category.name != "Health" && category.name != "Love" && category.name != "Body" &&
+                                 category.name != "Mind" && category.name != "Productivity" && category.name != "Relaxation"
+                    )
+                    updatedCategories.append(newCategory)
+                }
+            }
+            // Deselected categories are simply not included in updatedCategories
+        }
+
+        // Replace all categories with the updated selection
+        habitManager.setCategoriesFromOnboarding(updatedCategories)
     }
 
     private var rewardsTab: some View {
@@ -364,7 +456,10 @@ struct OnboardingView: View {
             "Relaxation": Set(["Meditate for 10 minutes using an app or timer", "Spend 15 minutes outside in a park or garden", "Dedicate 20 minutes to a personal hobby like reading or crafting", "Write three things you're grateful for in a journal", "Listen to your favorite playlist for at least 15 minutes", "Take a 15-minute warm bath or shower"])
         ]
         
-        categories = defaultTemplates.map { template in
+        var allCategories: [OnboardingCategorySelection] = []
+        
+        // Add default categories
+        let defaultCategorySelections = defaultTemplates.map { template in
             let selectedTaskNames = defaultSelections[template.name] ?? Set()
             let tasks = template.habits.map { habit in
                 OnboardingTaskSelection(
@@ -383,6 +478,33 @@ struct OnboardingView: View {
                 targetCount: template.targetCount
             )
         }
+        
+        allCategories.append(contentsOf: defaultCategorySelections)
+        
+        // Add any existing custom categories
+        let existingCustomCategories = habitManager.categories.filter { $0.isCustom }
+        for customCategory in existingCustomCategories {
+            let tasks = customCategory.habits.map { habit in
+                OnboardingTaskSelection(
+                    name: habit.name,
+                    description: habit.description,
+                    isSelected: true
+                )
+            }
+            
+            let onboardingCategory = OnboardingCategorySelection(
+                name: customCategory.name,
+                color: customCategory.color,
+                icon: customCategory.icon,
+                isSelected: false, // Don't auto-select custom categories during onboarding
+                tasks: tasks,
+                targetCount: customCategory.targetCount
+            )
+            
+            allCategories.append(onboardingCategory)
+        }
+        
+        categories = allCategories
     }
 
     private func loadCurrentCategoriesForSettings() {
@@ -403,15 +525,31 @@ struct OnboardingView: View {
         categories = habitManager.categories.map { habitCategory in
             // Get all available tasks for this category
             let categoryTasks = allTasksByCategory[habitCategory.name] ?? []
-            // Mark tasks that are currently selected in the habit category
-            let selectedTaskNames = Set(habitCategory.habits.map { $0.name })
+            // Create a map of task names to their enabled state
+            let taskEnabledState = Dictionary(uniqueKeysWithValues: habitCategory.habits.map { ($0.name, $0.isEnabled) })
 
-            let tasks = categoryTasks.map { task in
+            // Start with default template tasks
+            var tasks = categoryTasks.map { task in
                 OnboardingTaskSelection(
                     name: task.name,
                     description: task.description,
-                    isSelected: selectedTaskNames.contains(task.name)
+                    isSelected: taskEnabledState[task.name] ?? false, // Use enabled state, default to false if not found
+                    isCustom: false
                 )
+            }
+
+            // Add any custom tasks that aren't in the default templates
+            let defaultTaskNames = Set(categoryTasks.map { $0.name })
+            for habit in habitCategory.habits {
+                if !defaultTaskNames.contains(habit.name) {
+                    let customTask = OnboardingTaskSelection(
+                        name: habit.name,
+                        description: habit.description,
+                        isSelected: habit.isEnabled, // Use the actual enabled state
+                        isCustom: habit.isCustom
+                    )
+                    tasks.append(customTask)
+                }
             }
 
             return OnboardingCategorySelection(
@@ -448,6 +586,32 @@ struct OnboardingView: View {
             categories.append(category)
         }
     }
+    
+    private func syncNewTasksFromHabitManager() {
+        // Only sync new tasks without rebuilding the entire structure
+        for habitCategory in habitManager.categories {
+            if let categoryIndex = categories.firstIndex(where: { $0.name == habitCategory.name }) {
+                let existingTaskNames = Set(categories[categoryIndex].tasks.map { $0.name })
+                
+                // Find any new tasks that aren't in our local categories
+                let newTasks = habitCategory.habits.filter { habit in
+                    !existingTaskNames.contains(habit.name)
+                }.map { habit in
+                    OnboardingTaskSelection(
+                        name: habit.name,
+                        description: habit.description,
+                        isSelected: habit.isEnabled,
+                        isCustom: habit.isCustom
+                    )
+                }
+                
+                // Add new tasks to the existing category
+                if !newTasks.isEmpty {
+                    categories[categoryIndex].tasks.append(contentsOf: newTasks)
+                }
+            }
+        }
+    }
 
 
     private func saveChangesImmediately() {
@@ -457,7 +621,7 @@ struct OnboardingView: View {
 
         for category in selectedCategories {
             let selectedHabits = category.selectedTasks.map { task in
-                Habit(name: task.name, description: task.description)
+                Habit(name: task.name, description: task.description, isCustom: task.isCustom, isEnabled: true)
             }
 
             let habitCategory = HabitCategory(
@@ -481,7 +645,7 @@ struct OnboardingView: View {
 
         for category in selectedCategories {
             let selectedHabits = category.selectedTasks.map { task in
-                Habit(name: task.name, description: task.description)
+                Habit(name: task.name, description: task.description, isCustom: task.isCustom, isEnabled: true)
             }
 
             let habitCategory = HabitCategory(
@@ -522,6 +686,8 @@ struct CategoryCard: View {
     @State private var flippedCardHeight: CGFloat = 280
     @State private var showingDeleteAlert = false
     var onCategoryChanged: (() -> Void)? = nil
+    var onAddCustomTask: ((Binding<OnboardingCategorySelection>) -> Void)? = nil
+    var onDeleteTask: ((OnboardingTaskSelection) -> Void)? = nil
     var isSettingsMode: Bool = false
 
     private var categoryExplanation: String {
@@ -601,8 +767,8 @@ struct CategoryCard: View {
 
                 Spacer()
 
-                // Custom category management buttons (Settings Mode Only)
-                if isSettingsMode && isCustomCategory {
+                // Custom category management buttons
+                if isCustomCategory {
                     HStack(spacing: 8) {
                         Button(action: editCategory) {
                             Image(systemName: "pencil")
@@ -610,13 +776,15 @@ struct CategoryCard: View {
                                 .foregroundStyle(category.color)
                         }
                         .buttonStyle(.plain)
-                        
-                        Button(action: { showingDeleteAlert = true }) {
-                            Image(systemName: "trash")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(.red)
+
+                        if isSettingsMode {
+                            Button(action: { showingDeleteAlert = true }) {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 16, weight: .medium))
+                                    .foregroundStyle(.red)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
 
@@ -675,29 +843,35 @@ struct CategoryCard: View {
                     }
                     
                     Spacer()
-                    
-                    // Task Management Button (Settings Mode Only)
-                    if isSettingsMode {
-                        Button(action: manageTasksForCategory) {
-                            HStack(spacing: 4) {
-                                Image(systemName: "list.bullet")
-                                    .font(.system(size: 12, weight: .medium))
-                                Text("Manage")
-                                    .font(.caption)
-                                    .fontWeight(.medium)
-                            }
-                            .foregroundStyle(category.color)
-                        }
-                        .buttonStyle(.plain)
-                    }
                 }
 
                 // Tasks List
                 if isExpanded {
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach($category.tasks) { $task in
-                            TaskRow(task: $task, color: category.color, onTaskChanged: onCategoryChanged)
+                        ForEach(category.tasks, id: \.id) { task in
+                            TaskRowNonBinding(
+                                task: task,
+                                color: category.color,
+                                onTaskChanged: { updatedTask in
+                                    // Find and update the task in the category
+                                    if let taskIndex = category.tasks.firstIndex(where: { $0.id == updatedTask.id }) {
+                                        category.tasks[taskIndex] = updatedTask
+                                    }
+                                    onCategoryChanged?()
+                                },
+                                onDeleteTask: onDeleteTask
+                            )
                         }
+
+                        // Custom task creation button
+                        Text("I want to create a custom task")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .onTapGesture {
+                                onAddCustomTask?($category)
+                            }
+                            .padding(.top, 8)
                     }
                     .padding(.top, 8)
                 }
@@ -744,17 +918,6 @@ struct CategoryCard: View {
         }
     }
     
-    private func manageTasksForCategory() {
-        // Find the actual HabitCategory in the habit manager
-        if let actualCategory = habitManager.categories.first(where: { $0.name == category.name }) {
-            // We need to pass this to the parent view somehow
-            // For now, we'll use a notification
-            NotificationCenter.default.post(
-                name: .manageTasksForCategory,
-                object: actualCategory
-            )
-        }
-    }
     
     private var flippedCardView: some View {
         VStack(spacing: 20) {
@@ -855,10 +1018,15 @@ struct CategoryCard: View {
     }
 }
 
-struct TaskRow: View {
-    @Binding var task: OnboardingTaskSelection
+struct TaskRowNonBinding: View {
+    @State var task: OnboardingTaskSelection
     let color: Color
-    var onTaskChanged: (() -> Void)? = nil
+    var onTaskChanged: ((OnboardingTaskSelection) -> Void)? = nil
+    var onDeleteTask: ((OnboardingTaskSelection) -> Void)? = nil
+
+    @State private var isEditing = false
+    @FocusState private var nameFieldFocused: Bool
+    @FocusState private var descriptionFieldFocused: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -866,22 +1034,106 @@ struct TaskRow: View {
                 .labelsHidden()
                 .tint(color)
                 .onChange(of: task.isSelected) { oldValue, newValue in
-                    onTaskChanged?()
+                    onTaskChanged?(task)
                 }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(task.name)
-                    .font(.subheadline)
-                    .fontWeight(.medium)
+                if task.isCustom && (isEditing || task.name.isEmpty) {
+                    TextField("Task name", text: $task.name)
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                        .focused($nameFieldFocused)
+                        .onSubmit {
+                            if task.description.isEmpty {
+                                descriptionFieldFocused = true
+                            } else if !task.name.isEmpty {
+                                isEditing = false
+                            }
+                            onTaskChanged?(task)
+                        }
+                } else {
+                    Text(task.name)
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                        .lineLimit(nil) // Allow multiple lines for long task names
+                        .fixedSize(horizontal: false, vertical: true) // Allow text to wrap
+                        .onTapGesture {
+                            if task.isCustom {
+                                isEditing = true
+                                nameFieldFocused = true
+                            }
+                        }
+                }
 
-                if !task.description.isEmpty {
+                if task.isCustom && (isEditing || task.name.isEmpty) {
+                    TextField("Description (optional)", text: $task.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .focused($descriptionFieldFocused)
+                        .onSubmit {
+                            if !task.name.isEmpty {
+                                isEditing = false
+                            }
+                            onTaskChanged?(task)
+                        }
+                } else if !task.description.isEmpty {
                     Text(task.description)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(2) // Allow up to 2 lines for descriptions
+                        .onTapGesture {
+                            if task.isCustom {
+                                isEditing = true
+                                descriptionFieldFocused = true
+                            }
+                        }
                 }
+            }
+
+            Spacer()
+
+            // Delete button for custom tasks
+            if task.isCustom {
+                Button(action: {
+                    onDeleteTask?(task)
+                }) {
+                    Image(systemName: "trash")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.red)
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
             }
         }
         .padding(.vertical, 4)
+        .onChange(of: nameFieldFocused) { oldValue, newValue in
+            if !newValue && !descriptionFieldFocused {
+                if task.name.isEmpty {
+                    // Keep empty tasks unselected and in editing mode
+                    task.isSelected = false
+                } else {
+                    isEditing = false
+                }
+            }
+        }
+        .onChange(of: descriptionFieldFocused) { oldValue, newValue in
+            if !newValue && !nameFieldFocused {
+                if task.name.isEmpty {
+                    // Keep empty tasks unselected and in editing mode
+                    task.isSelected = false
+                } else {
+                    isEditing = false
+                }
+            }
+        }
+        .onAppear {
+            if task.name.isEmpty {
+                isEditing = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                    nameFieldFocused = true
+                }
+            }
+        }
     }
 }
 
@@ -895,5 +1147,4 @@ struct OnboardingView_Previews: PreviewProvider {
 // MARK: - Notification Extensions
 extension Notification.Name {
     static let editCustomCategory = Notification.Name("editCustomCategory")
-    static let manageTasksForCategory = Notification.Name("manageTasksForCategory")
 }

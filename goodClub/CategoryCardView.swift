@@ -103,6 +103,7 @@ struct CategoryCardView: View {
                     .foregroundColor((isPermanentlyColored || allTasksCompleted) ? .white : category.color)
                     .symbolRenderingMode(.hierarchical)
             }
+            
 
             Text(allTasksCompleted ? "\(completedCount)/\(totalTasksCount)" : "\(completedCount)/\(category.targetCount)")
                 .font(.system(size: 17, weight: .medium, design: .rounded))
@@ -113,7 +114,7 @@ struct CategoryCardView: View {
 
     private var tasksListView: some View {
         VStack(spacing: 12) {
-            ForEach(category.habits) { habit in
+            ForEach(category.habits.filter { $0.isEnabled }) { habit in
                 HabitRowView(
                     habit: habit,
                     isCompleted: habitManager.isHabitCompleted(habitId: habit.id, date: date),

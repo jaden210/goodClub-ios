@@ -104,15 +104,17 @@ struct Habit: Identifiable, Codable {
     let name: String
     let description: String
     let isCustom: Bool
+    var isEnabled: Bool
     
     enum CodingKeys: String, CodingKey {
-        case id, name, description, isCustom
+        case id, name, description, isCustom, isEnabled
     }
     
-    init(name: String, description: String, isCustom: Bool = false) {
+    init(name: String, description: String, isCustom: Bool = false, isEnabled: Bool = true) {
         self.name = name
         self.description = description
         self.isCustom = isCustom
+        self.isEnabled = isEnabled
     }
 }
 

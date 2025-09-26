@@ -29,7 +29,6 @@ class HabitManager: ObservableObject {
     
     init() {
         loadData()
-        migrateColorsIfNeeded()
         setupDefaultCategories()
         cleanupOrphanedTaskCompletions()
         performWeeklyResetIfNeeded()
@@ -313,57 +312,6 @@ class HabitManager: ObservableObject {
         UserDefaults.standard.removeObject(forKey: legacyCompletionsKey)
     }
     
-    private func migrateColorsIfNeeded() {
-        // Check if any categories have incorrect colors and fix them
-        var needsSave = false
-        var updatedCategories: [HabitCategory] = []
-        
-        for category in categories {
-            let correctColor = getCorrectColorForCategory(category.name)
-            
-            // Check if the current color doesn't match the correct color
-            if !colorsAreEqual(category.color, correctColor) {
-                print("🎨 Migrating color for category '\(category.name)' to correct color")
-                
-                // Create a new category with the correct color
-                let updatedCategory = HabitCategory(
-                    name: category.name,
-                    color: correctColor,
-                    icon: category.icon,
-                    targetCount: category.targetCount,
-                    habits: category.habits
-                )
-                updatedCategories.append(updatedCategory)
-                needsSave = true
-            } else {
-                updatedCategories.append(category)
-            }
-        }
-        
-        if needsSave {
-            categories = updatedCategories
-            saveData()
-            print("✅ Category colors migration completed")
-        }
-    }
-    
-    private func getCorrectColorForCategory(_ name: String) -> Color {
-        switch name {
-        case "Health": return .healthGreen
-        case "Love": return .loveRed
-        case "Body": return .bodyBlue
-        case "Mind": return .mindPurple
-        case "Productivity": return .productivityOrange
-        case "Relaxation": return .relaxationCyan
-        default: return .healthGreen
-        }
-    }
-    
-    private func colorsAreEqual(_ color1: Color, _ color2: Color) -> Bool {
-        // This is a simple comparison - in a real app you might want more sophisticated color comparison
-        // For now, we'll use the string representation comparison which should work for our use case
-        return color1.description == color2.description
-    }
     
     private func findHabitById(_ habitId: UUID) -> Habit? {
         for category in categories {
@@ -388,7 +336,8 @@ class HabitManager: ObservableObject {
     func toggleHabitCompletion(habitId: UUID, date: Date) {
         // Find the habit and category by ID
         guard let habit = findHabitById(habitId),
-              let category = findCategoryForHabit(habitId) else {
+              let category = findCategoryForHabit(habitId),
+              habit.isEnabled else {  // Only allow completion for enabled tasks
             return
         }
         
@@ -454,7 +403,7 @@ class HabitManager: ObservableObject {
     
     func getTotalHabitsCount(categoryName: String) -> Int {
         guard let category = categories.first(where: { $0.name == categoryName }) else { return 0 }
-        return category.habits.count
+        return category.habits.filter { $0.isEnabled }.count
     }
     
     func isDateReadOnly(_ date: Date) -> Bool {
@@ -798,7 +747,7 @@ class HabitManager: ObservableObject {
             return
         }
         
-        let newTask = Habit(name: taskName, description: taskDescription, isCustom: true)
+        let newTask = Habit(name: taskName, description: taskDescription, isCustom: true, isEnabled: true)
         var updatedHabits = categories[index].habits
         updatedHabits.append(newTask)
         
@@ -827,8 +776,9 @@ class HabitManager: ObservableObject {
         }
         
         let oldTaskName = categories[categoryIndex].habits[taskIndex].name
+        let currentEnabled = categories[categoryIndex].habits[taskIndex].isEnabled
         var updatedHabits = categories[categoryIndex].habits
-        updatedHabits[taskIndex] = Habit(name: newName, description: newDescription, isCustom: true)
+        updatedHabits[taskIndex] = Habit(name: newName, description: newDescription, isCustom: true, isEnabled: currentEnabled)
         
         let updatedCategory = HabitCategory(
             name: categories[categoryIndex].name,
@@ -855,7 +805,10 @@ class HabitManager: ObservableObject {
     
     func deleteCustomTask(_ categoryId: UUID, taskId: UUID) {
         guard let categoryIndex = categories.firstIndex(where: { $0.id == categoryId }),
-              let taskIndex = categories[categoryIndex].habits.firstIndex(where: { $0.id == taskId && $0.isCustom }) else {
+              categoryIndex < categories.count,
+              let taskIndex = categories[categoryIndex].habits.firstIndex(where: { $0.id == taskId && $0.isCustom }),
+              taskIndex < categories[categoryIndex].habits.count else {
+            print("Warning: Attempted to delete task with invalid indices")
             return
         }
         
@@ -878,6 +831,39 @@ class HabitManager: ObservableObject {
         taskCompletions.removeAll { completion in
             completion.categoryName == categoryName && completion.taskName == taskName
         }
+        
+        categories[categoryIndex] = updatedCategory
+        saveData()
+        
+        // Trigger UI update
+        DispatchQueue.main.async {
+            NotificationCenter.default.post(name: .categoriesUpdated, object: nil)
+        }
+    }
+    
+    func toggleTaskEnabled(_ categoryId: UUID, taskId: UUID) {
+        guard let categoryIndex = categories.firstIndex(where: { $0.id == categoryId }),
+              let taskIndex = categories[categoryIndex].habits.firstIndex(where: { $0.id == taskId }) else {
+            return
+        }
+        
+        let task = categories[categoryIndex].habits[taskIndex]
+        var updatedHabits = categories[categoryIndex].habits
+        updatedHabits[taskIndex] = Habit(
+            name: task.name, 
+            description: task.description, 
+            isCustom: task.isCustom, 
+            isEnabled: !task.isEnabled
+        )
+        
+        let updatedCategory = HabitCategory(
+            name: categories[categoryIndex].name,
+            color: categories[categoryIndex].color,
+            icon: categories[categoryIndex].icon,
+            targetCount: categories[categoryIndex].targetCount,
+            habits: updatedHabits,
+            isCustom: categories[categoryIndex].isCustom
+        )
         
         categories[categoryIndex] = updatedCategory
         saveData()
@@ -988,6 +974,7 @@ class HabitManager: ObservableObject {
         
         return history
     }
+    
 }
 
 // MARK: - Notification Extension
