@@ -1,0 +1,101 @@
+{
+  "fill" : {
+    "automatic-gradient" : "display-p3:0.77243,0.87108,1.00000,1.00000"
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "fill" : {
+            "automatic-gradient" : "display-p3:0.96611,0.48944,0.91869,1.00000"
+          },
+          "hidden" : true,
+          "image-name" : "g.png",
+          "name" : "g",
+          "opacity" : 0.8,
+          "position" : {
+            "scale" : 0.24,
+            "translation-in-points" : [
+              -23.7,
+              67.48202921410372
+            ]
+          }
+        },
+        {
+          "fill" : {
+            "automatic-gradient" : "display-p3:0.06070,0.08290,0.59074,1.00000"
+          },
+          "hidden" : true,
+          "image-name" : "c.png",
+          "name" : "c",
+          "opacity" : 0.8,
+          "position" : {
+            "scale" : 0.24,
+            "translation-in-points" : [
+              151.0390625,
+              112.8046875
+            ]
+          }
+        },
+        {
+          "fill" : {
+            "automatic-gradient" : "display-p3:0.00000,0.42434,0.03270,1.00000"
+          },
+          "glass" : true,
+          "image-name" : "stem.png",
+          "name" : "stem",
+          "opacity" : 0.7,
+          "position" : {
+            "scale" : 1.1,
+            "translation-in-points" : [
+              0,
+              12
+            ]
+          }
+        },
+        {
+          "blend-mode" : "normal",
+          "fill" : {
+            "linear-gradient" : [
+              "display-p3:0.96611,0.32750,0.21233,1.00000",
+              "display-p3:1.00000,0.07474,0.00000,1.00000"
+            ]
+          },
+          "image-name" : "heart.png",
+          "name" : "heart",
+          "opacity-specializations" : [
+            {
+              "value" : 0.9
+            },
+            {
+              "appearance" : "dark",
+              "value" : 0.8
+            }
+          ],
+          "position" : {
+            "scale" : 1.1,
+            "translation-in-points" : [
+              -6.93792343009828,
+              16
+            ]
+          }
+        }
+      ],
+      "name" : "Group",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.5
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}
