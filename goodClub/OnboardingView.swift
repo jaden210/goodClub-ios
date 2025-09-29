@@ -98,7 +98,7 @@ struct OnboardingView: View {
             startLogoAnimation()
         }
         .fullScreenCover(isPresented: $isComplete) {
-            ContentView()
+            ContentView(deepLinkCategory: .constant(nil))
         }
         .sheet(isPresented: $showingCustomCategoryCreation, onDismiss: {
             if isSettingsMode {

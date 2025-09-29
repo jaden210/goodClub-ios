@@ -1,0 +1,11 @@
+[
+  {
+    "id": "12345678-1234-1234-1234-123456789012",
+    "name": "Test Category",
+    "colorHex": "FF0000",
+    "iconName": "star.fill",
+    "completedCount": 1,
+    "targetCount": 3,
+    "percentage": 33.3
+  }
+]

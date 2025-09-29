@@ -13,10 +13,19 @@ class AIAgent: ObservableObject {
     @Published var insights: [String] = []
     @Published var isAnalyzing = false
 
-    private let openAIKey = ProcessInfo.processInfo.environment["OPENAI_API_KEY"] ?? "ADD_YOUR_OPENAI_KEY_HERE"
+    private let openAIKey = Config.openAIAPIKey
 
     func analyzeHealthData(healthManager: HealthManager) {
         guard !isAnalyzing else { return }
+        guard Config.isOpenAIEnabled else {
+            // Provide fallback insights when OpenAI is not configured
+            insights = [
+                "Great job staying active! Keep up the momentum.",
+                "Your consistency is building healthy habits.",
+                "Every step counts towards your wellness goals."
+            ]
+            return
+        }
         isAnalyzing = true
 
         // Prepare health data summary
@@ -36,6 +45,174 @@ class AIAgent: ObservableObject {
                 completion(message)
             }
         }
+    }
+
+    // MARK: - AI Notification Analysis
+
+    func analyzeTaskCompletionPatterns(taskCompletions: [TaskCompletion], categories: [HabitCategory]) -> [TaskCompletionPattern] {
+        var patterns: [TaskCompletionPattern] = []
+
+        // Group completions by task
+        let taskGroups = Dictionary(grouping: taskCompletions) { "\($0.categoryName):\($0.taskName)" }
+
+        for (taskKey, completions) in taskGroups {
+            let components = taskKey.split(separator: ":", maxSplits: 1).map(String.init)
+            guard components.count == 2 else { continue }
+
+            let categoryName = components[0]
+            let taskName = components[1]
+
+            // Find the category to get habit details
+            guard let category = categories.first(where: { $0.name == categoryName }),
+                  category.habits.contains(where: { $0.name == taskName }) else { continue }
+
+            // Analyze completion times and patterns
+            let completionTimes = completions.compactMap { completion -> Int? in
+                // For now, we'll use random times as we don't have actual timestamps
+                // In a real implementation, you'd parse actual completion times
+                return Int.random(in: 6...22) // Mock completion times between 6 AM and 10 PM
+            }
+
+            let completionDays = completions.compactMap { completion -> Int? in
+                // Convert date string to day of week
+                guard let date = Date.fromDateString(completion.date) else { return nil }
+                return Calendar.current.component(.weekday, from: date)
+            }
+
+            let averageCompletionTime = completionTimes.isEmpty ? nil : Double(completionTimes.reduce(0, +)) / Double(completionTimes.count)
+            let completionRate = Double(completions.filter { $0.isCompleted }.count) / Double(completions.count)
+
+            // Calculate streak (simplified - would need more sophisticated logic)
+            let recentCompletions = completions.sorted { $0.date > $1.date }.prefix(7)
+            let currentStreak = recentCompletions.prefix(while: { $0.isCompleted }).count
+
+            let pattern = TaskCompletionPattern(
+                taskName: taskName,
+                categoryName: categoryName,
+                completionTimes: completionTimes,
+                completionDays: completionDays,
+                averageCompletionTime: averageCompletionTime,
+                completionRate: completionRate,
+                streakLength: currentStreak,
+                totalDays: completions.count
+            )
+
+            patterns.append(pattern)
+        }
+
+        return patterns
+    }
+
+    func generateNotificationStrategy(for taskPattern: TaskCompletionPattern, notificationHistory: [NotificationHistory]) -> NotificationStrategy {
+        // Analyze notification effectiveness for this task
+        let taskNotifications = notificationHistory.filter { $0.taskName == taskPattern.taskName && $0.categoryName == taskPattern.categoryName }
+        let tapRate = taskNotifications.isEmpty ? 0.0 : Double(taskNotifications.filter { $0.tapped }.count) / Double(taskNotifications.count)
+
+        // Determine optimal notification time
+        var optimalHour: Int
+        var confidence: Double
+        var urgencyLevel: Int
+
+        if let avgTime = taskPattern.averageCompletionTime {
+            // If they usually complete around a certain time, notify 1-2 hours before
+            optimalHour = max(6, Int(avgTime) - 1) // Don't notify before 6 AM
+
+            // Higher confidence if we have lots of data
+            confidence = min(0.9, Double(taskPattern.totalDays) / 30.0)
+
+            // Urgency based on completion rate and streak
+            if taskPattern.completionRate < 0.3 {
+                urgencyLevel = 5 // Very urgent - they struggle with this
+            } else if taskPattern.streakLength == 0 {
+                urgencyLevel = 4 // Urgent - broke their streak
+            } else if taskPattern.completionRate > 0.8 {
+                urgencyLevel = 2 // Less urgent - they usually do this
+            } else {
+                urgencyLevel = 3 // Moderate urgency
+            }
+        } else {
+            // No completion data - use category defaults
+            optimalHour = getDefaultHourForCategory(taskPattern.categoryName)
+            confidence = 0.3 // Low confidence without data
+            urgencyLevel = 3 // Moderate urgency
+        }
+
+        // Adjust based on notification response rate
+        if tapRate < 0.2 {
+            // Poor response rate - try different time
+            optimalHour = (optimalHour + 2) % 24 // Shift by 2 hours
+            confidence *= 0.7 // Reduce confidence
+        } else if tapRate > 0.6 {
+            // Good response rate - stick with current timing
+            confidence *= 1.2 // Increase confidence
+        }
+
+        // Generate message template based on task characteristics
+        let messageTemplate = generateNotificationTemplate(for: taskPattern, urgencyLevel: urgencyLevel)
+
+        return NotificationStrategy(
+            taskName: taskPattern.taskName,
+            categoryName: taskPattern.categoryName,
+            optimalHour: optimalHour,
+            confidence: min(1.0, confidence),
+            urgencyLevel: urgencyLevel,
+            messageTemplate: messageTemplate,
+            lastUpdated: Date()
+        )
+    }
+
+    private func getDefaultHourForCategory(_ categoryName: String) -> Int {
+        switch categoryName.lowercased() {
+        case "health": return 8  // Morning for health habits
+        case "love": return 19    // Evening for relationship habits
+        case "body": return 17    // Afternoon for physical activity
+        case "mind": return 7     // Early morning for mental habits
+        case "productivity": return 9 // Morning for work habits
+        case "relaxation": return 20  // Evening for relaxation
+        default: return 9         // Default morning time
+        }
+    }
+
+    private func generateNotificationTemplate(for taskPattern: TaskCompletionPattern, urgencyLevel: Int) -> String {
+        let taskName = taskPattern.taskName.lowercased()
+
+        switch urgencyLevel {
+        case 5: // Very urgent - struggling
+            return "I know \(taskName) can be challenging, but you've got this! Just a quick reminder to stay on track. 💪"
+        case 4: // Urgent - broke streak
+            return "Hey there! I noticed you haven't checked off \(taskName) yet. Ready to get back on track? 🌟"
+        case 3: // Moderate urgency
+            return "Time for your \(taskName) habit! Let's make today count. ✨"
+        case 2: // Low urgency - consistent performer
+            return "Keeping up the great work! Don't forget your \(taskName) today. 🎯"
+        default: // Very low urgency
+            return "A gentle reminder for \(taskName) when you have a moment. 🌸"
+        }
+    }
+
+    func generateSmartNotificationContent(for taskName: String, categoryName: String, strategy: NotificationStrategy, currentStreak: Int, daysWithoutCompletion: Int) -> String {
+        var message = strategy.messageTemplate
+
+        // Add streak encouragement if applicable
+        if currentStreak > 1 {
+            let streakEmojis = ["🔥", "⚡", "🚀", "💫", "🌟"]
+            let emoji = streakEmojis[min(currentStreak - 1, streakEmojis.count - 1)]
+            message += " You're on a \(currentStreak)-day streak! \(emoji)"
+        }
+
+        // Add context based on days without completion
+        if daysWithoutCompletion > 0 {
+            let encouragementPhrases = [
+                "Let's get back to it!",
+                "You've got this!",
+                "One step at a time!",
+                "Small actions matter!",
+                "Today is a fresh start!"
+            ]
+            message += " \(encouragementPhrases.randomElement()!)"
+        }
+
+        return message
     }
     
     private func generateCategoryMessage(for categoryName: String) -> String {

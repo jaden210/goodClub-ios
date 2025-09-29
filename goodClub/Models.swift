@@ -214,6 +214,61 @@ struct DailyProgress: Codable {
     let earnedRewards: [EarnedReward]
 }
 
+// MARK: - Widget Models
+
+struct WidgetCategory: Codable, Identifiable {
+    let id: UUID
+    let name: String
+    let colorHex: String
+    let iconName: String
+    let completedCount: Int
+    let targetCount: Int
+    let percentage: Double
+
+    var color: Color {
+        Color(hex: colorHex)
+    }
+}
+
+// MARK: - AI Notification Models
+
+struct NotificationHistory: Codable {
+    let id = UUID()
+    let notificationId: String
+    let taskName: String?
+    let categoryName: String?
+    let scheduledDate: Date
+    let sentDate: Date?
+    var tapped: Bool
+    var dismissed: Bool
+    let messageContent: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, notificationId, taskName, categoryName, scheduledDate, sentDate, tapped, dismissed, messageContent
+    }
+}
+
+struct TaskCompletionPattern: Codable {
+    let taskName: String
+    let categoryName: String
+    let completionTimes: [Int] // Hour of day (0-23) when task was completed
+    let completionDays: [Int] // Day of week (1-7, Sunday=1) when task was completed
+    let averageCompletionTime: Double? // Average hour of completion
+    let completionRate: Double // Percentage of days task is completed
+    let streakLength: Int // Current completion streak
+    let totalDays: Int // Total days tracked
+}
+
+struct NotificationStrategy: Codable {
+    let taskName: String
+    let categoryName: String
+    let optimalHour: Int // Best hour to send notification
+    let confidence: Double // How confident we are in this timing (0-1)
+    let urgencyLevel: Int // 1-5, how urgently to remind
+    let messageTemplate: String // Template for notification content
+    let lastUpdated: Date
+}
+
 // MARK: - Extensions
 
 extension Date {

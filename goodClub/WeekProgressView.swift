@@ -130,8 +130,10 @@ struct SpiderChartView: View {
 struct WeekProgressView: View {
     @EnvironmentObject var habitManager: HabitManager
     @Binding var selectedDate: Date
+    var scrollToCategory: String?
     @State private var currentQuote: (quote: String, author: String)? = nil
     @State private var isLoadingQuote = false
+    @State private var scrollProxy: ScrollViewProxy?
 
     private var weeklyStats: (totalTasks: Int, completedTasks: Int, percentage: Double) {
         let calendar = Calendar.current
@@ -181,36 +183,46 @@ struct WeekProgressView: View {
         ZStack {
             DynamicBackgroundView()
 
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 20) {
-                    // Top row with category rankings and progress/rewards
-                    HStack(spacing: 16) {
-                        // Category Ranking Card (half width, tall)
-                        categoryRankingCard
-                        
-                        VStack(spacing: 16) {
-                            // Progress Circle Card (half width, top)
-                            progressCircleCard
-                            
-                            // Weekly Rewards Card (half width, bottom)
-                            weeklyRewardsCard
+            ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 20) {
+                        // Top row with category rankings and progress/rewards
+                        HStack(spacing: 16) {
+                            // Category Ranking Card (half width, tall)
+                            categoryRankingCard
+
+                            VStack(spacing: 16) {
+                                // Progress Circle Card (half width, top)
+                                progressCircleCard
+
+                                // Weekly Rewards Card (half width, bottom)
+                                weeklyRewardsCard
+                            }
                         }
+
+                        // Motivational Quote Card
+                        motivationalQuoteCard
+
+                        // Spider Chart
+                        spiderChartSection
+
+                        // Category Progress Cards
+                        categoryCardsSection
+
+                        // Weekly Overview (full width)
+                        weeklyOverviewSection
                     }
-
-                    // Motivational Quote Card
-                    motivationalQuoteCard
-                    
-                    // Spider Chart
-                    spiderChartSection
-
-                    // Category Progress Cards
-                    categoryCardsSection
-
-                    // Weekly Overview (full width)
-                    weeklyOverviewSection
+                    .padding(.vertical, 20)
+                    .padding(.horizontal, 16)
                 }
-                .padding(.vertical, 20)
-                .padding(.horizontal, 16)
+                .onAppear {
+                    scrollProxy = proxy
+                }
+                .onChange(of: scrollToCategory) { _, newCategory in
+                    if let category = newCategory {
+                        scrollToCategoryCard(category, proxy: proxy)
+                    }
+                }
             }
         }
         .navigationTitle(weekTitle)
@@ -424,6 +436,7 @@ struct WeekProgressView: View {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
                 ForEach(habitManager.categories) { category in
                     categoryProgressCard(for: category)
+                        .id(category.name)
                 }
             }
         }
@@ -601,6 +614,12 @@ struct WeekProgressView: View {
     private func fetchQuoteFromOpenAI(for categoryName: String) {
         guard !isLoadingQuote else { return }
         
+        // Check if OpenAI is configured, otherwise use fallback immediately
+        guard Config.isOpenAIEnabled else {
+            self.currentQuote = generateFallbackQuote(for: categoryName)
+            return
+        }
+        
         isLoadingQuote = true
         
         Task {
@@ -622,7 +641,11 @@ struct WeekProgressView: View {
     }
     
     private func callOpenAIForQuote(category: String) async throws -> (quote: String, author: String) {
-        let apiKey = ProcessInfo.processInfo.environment["OPENAI_API_KEY"] ?? "ADD_YOUR_OPENAI_KEY_HERE"
+        guard Config.isOpenAIEnabled else {
+            throw NSError(domain: "QuoteError", code: 3, userInfo: [NSLocalizedDescriptionKey: "OpenAI API key not configured"])
+        }
+        
+        let apiKey = Config.openAIAPIKey
         let url = URL(string: "https://api.openai.com/v1/chat/completions")!
         
         let prompt = """
@@ -754,6 +777,14 @@ struct WeekProgressView: View {
         return quotes.randomElement() ?? (quote: "The journey of a thousand miles begins with one step.", author: "Lao Tzu")
     }
     
+    private func scrollToCategoryCard(_ categoryName: String, proxy: ScrollViewProxy) {
+        // Scroll to the category progress cards section
+        // Use the category name as the ID for scrolling
+        withAnimation {
+            proxy.scrollTo(categoryName, anchor: .center)
+        }
+    }
+
     private func categoryRankRow(rank: Int, categoryData: (category: HabitCategory, percentage: Double)) -> some View {
         let isSpecial = rank <= 3 && rank > 1  // Only 2nd and 3rd get borders
         let borderColor: Color = {

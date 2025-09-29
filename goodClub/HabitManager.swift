@@ -8,6 +8,7 @@
 import Foundation
 import SwiftUI
 import Combine
+import WidgetKit
 
 class HabitManager: ObservableObject {
     @Published var categories: [HabitCategory] = []
@@ -28,11 +29,38 @@ class HabitManager: ObservableObject {
     private let legacyCompletionsKey = "habit_completions"
     
     init() {
+        print("🚀 HabitManager init started")
         loadData()
         setupDefaultCategories()
         cleanupOrphanedTaskCompletions()
         performWeeklyResetIfNeeded()
         checkWeeklyProgressRewardsOnLaunch()
+        
+        // Ensure data is shared with watch app on initialization
+        saveData()
+        
+        // Test app group access
+        testAppGroupAccess()
+        
+        print("✅ HabitManager init completed with \(categories.count) categories")
+    }
+    
+    private func testAppGroupAccess() {
+        guard let sharedDefaults = UserDefaults(suiteName: "group.com.goodclub.shared") else {
+            print("❌ Cannot access app group 'group.com.goodclub.shared'")
+            return
+        }
+        
+        // Test write
+        sharedDefaults.set("test_value_\(Date().timeIntervalSince1970)", forKey: "test_key")
+        sharedDefaults.synchronize()
+        
+        // Test read
+        if let testValue = sharedDefaults.string(forKey: "test_key") {
+            print("✅ App group access working: \(testValue)")
+        } else {
+            print("❌ App group write/read failed")
+        }
     }
 
     // Temporary method to reset to new default habits
@@ -70,7 +98,7 @@ class HabitManager: ObservableObject {
             HabitCategory(
                 name: "Health",
                 color: .healthGreen,
-                icon: "apple.logo",
+                icon: "cross.fill",
                 targetCount: 4,
                 habits: [
                     Habit(name: "Don't eat before 9 AM", description: "Start your day properly"),
@@ -117,7 +145,7 @@ class HabitManager: ObservableObject {
             HabitCategory(
                 name: "Mind",
                 color: .mindPurple,
-                icon: "brain.head.profile",
+                icon: "brain",
                 targetCount: 3,
                 habits: [
                     Habit(name: "No phone 30min in morning", description: "Start day mindfully"),
@@ -134,7 +162,7 @@ class HabitManager: ObservableObject {
             HabitCategory(
                 name: "Productivity",
                 color: .productivityOrange,
-                icon: "chart.line.uptrend.xyaxis",
+                icon: "chart.bar.fill",
                 targetCount: 3,
                 habits: [
                     Habit(name: "Make a to-do list for the day", description: "Plan your day"),
@@ -178,9 +206,10 @@ class HabitManager: ObservableObject {
         
         saveData()
         
-        // Trigger UI update by sending notification
+        // Force immediate widget update for category changes
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: .categoriesUpdated, object: nil)
+            WidgetCenter.shared.reloadAllTimelines()
         }
     }
 
@@ -230,9 +259,246 @@ class HabitManager: ObservableObject {
         if let weeklyProgressData = try? JSONEncoder().encode(weeklyRewardProgress) {
             UserDefaults.standard.set(weeklyProgressData, forKey: weeklyRewardProgressKey)
         }
-        
+
+        // Share data with widget and watch app
+        shareDataWithWidget()
+        shareDataWithWatchApp()
+
         UserDefaults.standard.synchronize()
     }
+
+    // MARK: - Widget and Watch Data Sharing
+    
+    // Public method to manually force widget data sharing (for debugging)
+    func forceWidgetUpdate() {
+        print("🔄 Manual widget update requested")
+        shareDataWithWidget()
+    }
+
+    private func shareDataWithWidget() {
+        print("🔄 shareDataWithWidget called")
+        
+        guard let sharedDefaults = UserDefaults(suiteName: "group.com.goodclub.shared") else {
+            print("❌ FAILED to create shared UserDefaults with app group 'group.com.goodclub.shared'")
+            print("❌ App group entitlement is not properly configured!")
+            print("❌ Widget will not receive data until app group is fixed")
+            return
+        }
+        
+        let widgetCategories = createWidgetCategories()
+        print("📊 Created \(widgetCategories.count) widget categories:")
+        for category in widgetCategories {
+            print("   - \(category.name): \(category.completedCount)/\(category.targetCount) (\(category.iconName))")
+        }
+        
+        do {
+            let data = try JSONEncoder().encode(widgetCategories)
+            print("🔍 JSON data to write: \(data.count) bytes")
+            print("🔍 First category as JSON: \(String(data: data, encoding: .utf8)?.prefix(200) ?? "invalid")")
+            
+            sharedDefaults.set(data, forKey: "widget_categories")
+            let syncResult = sharedDefaults.synchronize()
+            print("🔍 UserDefaults.synchronize() result: \(syncResult)")
+            
+            // Verify data was written immediately
+            if let verifyData = sharedDefaults.data(forKey: "widget_categories") {
+                print("✅ Data verification: \(verifyData.count) bytes found in shared defaults")
+                
+                // Try to decode it back to verify integrity
+                if let decodedCategories = try? JSONDecoder().decode([WidgetCategory].self, from: verifyData) {
+                    print("✅ Data integrity verified: \(decodedCategories.count) categories decoded")
+                    print("   First category: \(decodedCategories.first?.name ?? "none")")
+                } else {
+                    print("❌ Data integrity failed - cannot decode back to WidgetCategory array")
+                }
+            } else {
+                print("❌ Data verification failed - no data found after writing")
+            }
+            
+            // Force widget to reload with new data
+            DispatchQueue.main.async {
+                WidgetCenter.shared.reloadAllTimelines()
+                print("🔄 Requested widget timeline reload on main thread")
+            }
+        } catch {
+            print("❌ Failed to encode widget categories: \(error)")
+        }
+    }
+    
+    private func shareDataWithWatchApp() {
+        print("📤 Sharing data with watch app...")
+        let sharedDefaults = UserDefaults(suiteName: "group.com.goodclub.shared")
+        
+        print("📊 Main app has \(categories.count) categories, \(taskCompletions.count) completions")
+        
+        // Convert categories to watch format for easier decoding
+        let watchCategories = categories.map { category in
+            return [
+                "id": category.id.uuidString,
+                "name": category.name,
+                "colorName": nameForColor(category.color),
+                "icon": category.icon,
+                "targetCount": category.targetCount,
+                "habits": category.habits.map { habit in
+                    return [
+                        "id": habit.id.uuidString,
+                        "name": habit.name,
+                        "description": habit.description,
+                        "isCustom": habit.isCustom,
+                        "isEnabled": habit.isEnabled
+                    ]
+                },
+                "isCustom": category.isCustom
+            ]
+        }
+        
+        // Share categories
+        if let categoriesData = try? JSONSerialization.data(withJSONObject: watchCategories) {
+            sharedDefaults?.set(categoriesData, forKey: categoriesKey)
+            print("✅ Shared \(watchCategories.count) categories (\(categoriesData.count) bytes)")
+        } else {
+            print("❌ Failed to serialize categories for watch app")
+        }
+        
+        // Convert task completions to simpler format
+        let watchCompletions = taskCompletions.map { completion in
+            return [
+                "taskName": completion.taskName,
+                "categoryName": completion.categoryName,
+                "date": completion.date,
+                "isCompleted": completion.isCompleted
+            ]
+        }
+        
+        // Share task completions
+        if let completionsData = try? JSONSerialization.data(withJSONObject: watchCompletions) {
+            sharedDefaults?.set(completionsData, forKey: taskCompletionsKey)
+            print("✅ Shared \(watchCompletions.count) completions (\(completionsData.count) bytes)")
+        } else {
+            print("❌ Failed to serialize completions for watch app")
+        }
+    }
+    
+    private func nameForColor(_ color: Color) -> String {
+        switch color {
+        case Color.healthGreen: return "health"
+        case Color.loveRed: return "love"
+        case Color.bodyBlue: return "body"
+        case Color.mindPurple: return "mind"
+        case Color.productivityOrange: return "productivity"
+        case Color.relaxationCyan: return "relaxation"
+        default: return "health"
+        }
+    }
+    
+    private func loadDataFromWatchApp() {
+        guard let sharedDefaults = UserDefaults(suiteName: "group.com.goodclub.shared") else { return }
+        
+        // Check if watch app has updated task completions
+        if let completionsData = sharedDefaults.data(forKey: taskCompletionsKey),
+           let completionsJSON = try? JSONSerialization.jsonObject(with: completionsData) as? [[String: Any]] {
+            
+            let watchCompletions = completionsJSON.compactMap { completionDict -> TaskCompletion? in
+                guard let taskName = completionDict["taskName"] as? String,
+                      let categoryName = completionDict["categoryName"] as? String,
+                      let date = completionDict["date"] as? String,
+                      let isCompleted = completionDict["isCompleted"] as? Bool else {
+                    return nil
+                }
+                
+                return TaskCompletion(
+                    taskName: taskName,
+                    categoryName: categoryName,
+                    date: date,
+                    isCompleted: isCompleted
+                )
+            }
+            
+            // Only update if the data is different (to avoid loops)
+            if watchCompletions.count != taskCompletions.count || 
+               !watchCompletions.allSatisfy({ watchCompletion in
+                   taskCompletions.contains { mainCompletion in
+                       mainCompletion.taskName == watchCompletion.taskName &&
+                       mainCompletion.categoryName == watchCompletion.categoryName &&
+                       mainCompletion.date == watchCompletion.date &&
+                       mainCompletion.isCompleted == watchCompletion.isCompleted
+                   }
+               }) {
+                taskCompletions = watchCompletions
+                saveData() // Save to main app storage
+            }
+        }
+    }
+
+    private func createWidgetCategories() -> [WidgetCategory] {
+        print("📋 Creating widget categories from \(categories.count) total categories")
+        
+        let result: [WidgetCategory] = categories.compactMap { category -> WidgetCategory? in
+            let enabledHabits = category.habits.filter { $0.isEnabled }
+            print("   Category '\(category.name)': \(enabledHabits.count) enabled habits out of \(category.habits.count)")
+            
+            // Only include categories with enabled habits
+            guard !enabledHabits.isEmpty else {
+                print("   ⏭️ Skipping '\(category.name)' - no enabled habits")
+                return nil
+            }
+            
+            let completed = getCompletedHabitsCount(categoryName: category.name, date: Date())
+            let target = category.targetCount
+            let percentage = target > 0 ? (Double(completed) / Double(target)) * 100 : 0
+            
+            print("   ✅ Including '\(category.name)': \(completed)/\(target) completed")
+
+            return WidgetCategory(
+                id: category.id,
+                name: category.name,
+                colorHex: colorHexFromCategory(category),
+                iconName: category.icon,
+                completedCount: completed,
+                targetCount: target,
+                percentage: percentage
+            )
+        }
+        
+        print("📱 Final widget categories: \(result.count)")
+        return result
+    }
+
+    private func colorHexFromCategory(_ category: HabitCategory) -> String {
+        // Try to match common colors first
+        switch category.color {
+        case Color.healthGreen: return "10B981"
+        case Color.loveRed: return "EC4899"
+        case Color.bodyBlue: return "3B82F6"
+        case Color.mindPurple: return "8B5CF6"
+        case Color.productivityOrange: return "F97316"
+        case Color.relaxationCyan: return "06B6D4"
+        case Color.purple: return "8B5CF6"
+        case Color.pink: return "EC4899"
+        case Color.indigo: return "6366F1"
+        case Color.teal: return "14B8A6"
+        case Color.mint: return "10B981"
+        case Color.brown: return "92400E"
+        case Color.gray: return "6B7280"
+        default: 
+            // For custom colors that don't match predefined ones, extract RGB values
+            let uiColor = UIColor(category.color)
+            var red: CGFloat = 0
+            var green: CGFloat = 0
+            var blue: CGFloat = 0
+            var alpha: CGFloat = 0
+            
+            if uiColor.getRed(&red, green: &green, blue: &blue, alpha: &alpha) {
+                let r = Int(red * 255)
+                let g = Int(green * 255)
+                let b = Int(blue * 255)
+                return String(format: "%02X%02X%02X", r, g, b)
+            }
+            
+            return "10B981" // Fallback to health green
+        }
+    }
+
 
     private func loadData() {
         // Load categories
@@ -253,6 +519,9 @@ class HabitManager: ObservableObject {
             // Try to migrate from legacy system
             migrateLegacyCompletions()
         }
+        
+        // Also check for updates from watch app
+        loadDataFromWatchApp()
 
         // Load rewards and settings
         if let rewardsData = UserDefaults.standard.data(forKey: availableRewardsKey),
@@ -372,6 +641,11 @@ class HabitManager: ObservableObject {
 
         checkForRewards()
         saveData()
+        
+        // Force immediate widget update for task completion
+        DispatchQueue.main.async {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
     
     func isHabitCompleted(habitId: UUID, date: Date) -> Bool {
@@ -623,7 +897,7 @@ class HabitManager: ObservableObject {
         weeklyRewardProgress = WeeklyRewardProgress(weekStartDate: startOfWeek)
 
         // Schedule notifications for the new week
-        NotificationManager.shared.scheduleWeeklyReminders()
+        NotificationManager.shared.scheduleBasicWeeklyReminders()
 
         print("Weekly reset performed - new week started!")
     }
