@@ -7,7 +7,6 @@
 
 import Foundation
 import Combine
-import HealthKit
 
 class AIAgent: ObservableObject {
     @Published var insights: [String] = []
@@ -15,26 +14,6 @@ class AIAgent: ObservableObject {
 
     private let openAIKey = Config.openAIAPIKey
 
-    func analyzeHealthData(healthManager: HealthManager) {
-        guard !isAnalyzing else { return }
-        guard Config.isOpenAIEnabled else {
-            // Provide fallback insights when OpenAI is not configured
-            insights = [
-                "Great job staying active! Keep up the momentum.",
-                "Your consistency is building healthy habits.",
-                "Every step counts towards your wellness goals."
-            ]
-            return
-        }
-        isAnalyzing = true
-
-        // Prepare health data summary
-        let dataSummary = createHealthDataSummary(healthManager: healthManager)
-
-        // In a real app, you would call an AI API here
-        // For now, we'll simulate AI analysis with predefined insights
-        simulateAIAnalysis(dataSummary: dataSummary)
-    }
     
     func generateMotivationalMessage(for categoryName: String, completion: @escaping (String) -> Void) {
         // In a real app, this would call an AI API
@@ -265,23 +244,7 @@ class AIAgent: ObservableObject {
         return messages.randomElement() ?? "🌟 Amazing! You've achieved total mastery today!"
     }
 
-    private func createHealthDataSummary(healthManager: HealthManager) -> [String: Any] {
-        return [
-            "steps_today": healthManager.stepCount,
-            "sleep_sessions": healthManager.sleepData.count,
-            "workouts_count": healthManager.workoutData.count,
-            "has_heart_rate_data": !healthManager.heartRateData.isEmpty,
-            "total_sleep_hours": calculateTotalSleepHours(sleepData: healthManager.sleepData),
-            "last_workout_date": healthManager.workoutData.last?.startDate.description ?? "None"
-        ]
-    }
 
-    private func calculateTotalSleepHours(sleepData: [HKSample]) -> Double {
-        let totalSeconds = sleepData
-            .filter { $0.startDate > Calendar.current.date(byAdding: .day, value: -1, to: Date())! }
-            .reduce(0) { $0 + $1.endDate.timeIntervalSince($1.startDate) }
-        return totalSeconds / 3600.0
-    }
 
     private func simulateAIAnalysis(dataSummary: [String: Any]) {
         // Simulate AI processing delay
